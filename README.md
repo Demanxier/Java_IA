@@ -1,130 +1,106 @@
-# Java IA - Assistente Inteligente com Spring Boot & LangChain4j
+# Java IA — Assistente de Locação Corporativa com LangChain4j e Gemini
 
-Projeto prático demonstrando a integração do ecossistema **Java (Spring Boot)** com Inteligência Artificial utilizando a biblioteca **LangChain4j** e o modelo **Google Gemini** (via Google AI Studio).
+![Java](https://img.shields.io/badge/Java-21-007396?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-6DB33F?style=flat-square&logo=springboot&logoColor=white)
+![LangChain4j](https://img.shields.io/badge/LangChain4j-1.0.1-1A73E8?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-A aplicação simula um assistente corporativo para locadora de veículos, demonstrando o uso de **AI Services** declarativos e **Tool Calling / Function Calling** (onde o modelo de IA decide autonomamente quando acionar regras de negócio e métodos Java nativos para cálculos e regras específicas).
+API em Spring Boot integrada ao **Google Gemini** usando **LangChain4j** para simular o atendimento de uma locadora corporativa de veículos.
 
----
+A ideia aqui foi testar **Tool Calling (Function Calling)** na prática com Java: quando o usuário faz uma pergunta informativa (documentação, políticas, categorias), o modelo responde direto; quando pede preço ou cotação, o próprio Gemini decide chamar o método Java anotado com `@Tool` para fazer a conta com os valores reais de diária e seguro, sem inventar número.
 
-## Tecnologias Utilizadas
+## Como funciona por baixo dos panos
 
-- **Java 21+**
-- **Spring Boot 3** (Spring Web)
-- **LangChain4j** (`langchain4j-spring-boot-starter`, `langchain4j-google-ai-gemini-spring-boot-starter`)
-- **Google Gemini API** (`gemini-2.5-flash` / `gemini-1.5-flash`)
-- **Maven**
-
----
-
-## Arquitetura e Funcionamento
-
-```
-Cliente / Postman
-       │
-       ▼ (POST /api/assistant)
-[ AssistantController ]
-       │
-       ▼
-[ AssistantAIService ]  ◄───► [ Google Gemini LLM ]
-       │                               ▲
-       │ (Decide se precisa executar)  │
-       ▼                               │
-[ AssistantTools (@Tool) ] ────────────┘
-(Cálculo de diárias + seguro corporativo)
+```mermaid
+flowchart LR
+    C["Cliente HTTP"] -->|"POST /api/assistant"| CTRL["AssistantController"]
+    CTRL --> SVC["AssistentAiService"]
+    SVC <-->|"Prompt + Schema das Tools"| LLM["Google Gemini"]
+    SVC -->|"Chamada de ferramenta (@Tool)"| TOOL["AssistentTools"]
+    TOOL -->|"Cálculo exato (diária + seguro)"| SVC
 ```
 
-1. **Perguntas Informativas** (ex: *"Quais categorias existem?"*, *"Como funciona a política de combustível?"*):
-   - O `AssistantAIService` consulta diretamente o LLM com base nas instruções de sistema (*System Message*) e responde ao usuário sem disparar ferramentas internas.
-2. **Cotações e Cálculos** (ex: *"Simule o aluguel de um SUV por 15 dias"*):
-   - O modelo identifica a intenção e os parâmetros (categoria e quantidade de dias), aciona a ferramenta `@Tool` em `AssistantTools` (`calculateCotacao`), processa o cálculo com as taxas internas e retorna a resposta final estruturada.
+Regras embutidas no prompt e na ferramenta (`AssistentTools`):
+- **Categorias aceitas:** `economico` (R$ 150/dia + 5% seguro), `suv` (R$ 280/dia + 8% seguro) e `premium` (R$ 420/dia + 12% seguro).
+- **Normalização e validação:** trata acentuação (ex.: `"econômico"`), categoria inexistente e número de dias inválido.
+- **Guardrail de domínio:** perguntas fora do contexto de locação corporativa são recusadas pelo assistente.
 
----
+## Stack
 
-## Pré-requisitos
+- **Java 21** + **Maven**
+- **Spring Boot 3.5** (`spring-boot-starter-web`)
+- **LangChain4j 1.0.1** (`langchain4j`, `langchain4j-google-ai-gemini`)
+- **JUnit 5 / AssertJ** para testes unitários
 
-- **JDK 21** ou superior instalado
-- **Maven 3.8+**
-- Uma chave de API do **Google AI Studio** ([Obter chave aqui](https://aistudio.google.com/))
+## Como rodar localmente
 
----
+### Pré-requisitos
+- JDK 21+
+- Maven 3.9+
+- Uma chave de API do [Google AI Studio](https://aistudio.google.com/)
 
-## Configuração e Execução
+### Passo a passo
 
-### 1. Clonar o Repositório
 ```bash
 git clone https://github.com/Demanxier/Java_IA.git
 cd Java_IA
+
+export GEMINI_API_KEY="sua_chave_aqui"
+# Opcional (padrão: gemini-2.5-flash)
+export GEMINI_MODEL="gemini-2.5-flash"
+
+mvn spring-boot:run
 ```
 
-### 2. Configurar a Chave de API
-Abra o arquivo `src/main/resources/application.properties` e configure a sua API Key e o modelo:
+A aplicação sobe em `http://localhost:8080`.
 
-```properties
-spring.application.name=Java_IA
+## Testando o endpoint
 
-gemini.api.key=SUA_CHAVE_AQUI
-gemini.model=gemini-2.5-flash
-spring.ai.google.genai.api-key=${GEMINI_API_KEY:XXXXXXXXXXXXXXXXXXXXX}
-```
-
-> **Dica de Segurança:** Evite comitar sua chave diretamente no repositório. Você também pode passar como variável de ambiente ou parâmetro de execução:
-> ```properties
-> gemini.api.key=${GEMINI_API_KEY}
-> ```
-
-### 3. Compilar e Executar
+**1. Pergunta informativa (não aciona a tool):**
 ```bash
-mvn clean spring-boot:run
+curl -X POST http://localhost:8080/api/assistant \
+  -H "Content-Type: text/plain" \
+  -d "Quais categorias de veículos vocês trabalham?"
 ```
-A aplicação iniciará na porta padrão `8080`.
 
----
+**2. Pedido de cotação (aciona `calculateQuotation`):**
+```bash
+curl -X POST http://localhost:8080/api/assistant \
+  -H "Content-Type: text/plain" \
+  -d "Quanto fica alugar um SUV por 4 dias?"
+```
 
-## Testando os Endpoints
+## Rodando os testes
 
-### **Endpoint:**
-`POST http://localhost:8080/api/assistant`
+```bash
+mvn test
+```
 
-### **Headers:**
-`Content-Type: text/plain` (ou JSON conforme payload configurado)
+## Estrutura
 
----
+```text
+src/
+├── main/
+│   ├── java/com/demanxier/JavaIA/
+│   │   ├── JavaIaApplication.java
+│   │   ├── AssistantConfig.java       # Configuração do modelo Gemini e AiServices
+│   │   ├── AssistantController.java   # Endpoint POST /api/assistant
+│   │   ├── AssistentAiService.java    # Interface declarativa com @SystemMessage
+│   │   └── AssistentTools.java        # Regra de cálculo exposta via @Tool
+│   └── resources/
+│       └── application.properties
+└── test/
+    └── java/com/demanxier/JavaIA/
+        ├── JavaIaApplicationTests.java
+        └── AssistentToolsTest.java
+```
 
-### **Exemplos de Requisições:**
+## Próximos passos possíveis
 
-#### 1. Pergunta Geral (Sem acionamento de Tool)
-- **Mensagem:**
-  ```text
-  Quais categorias de veículos vocês oferecem?
-  ```
-- **Resposta Esperada:**
-  ```text
-  Oferecemos as seguintes categorias de veículo para locação corporativa: econômico, SUV e premium.
-  ```
+- Trocar a tabela em memória de `AssistentTools` por consulta real em banco de dados.
+- Adicionar memória de conversa (`ChatMemory`) por sessão de usuário.
+- Retornar JSON estruturado com DTO em vez de `String` pura.
 
-#### 2. Cotação Completa (Com acionamento de Tool)
-- **Mensagem:**
-  ```text
-  Simule o aluguel de um SUV por 15 dias.
-  ```
-- **Resposta Esperada:**
-  ```text
-  A cotação para o aluguel de um SUV por 15 dias é de R$ 4.536,00 (já incluído o seguro de 8%).
-  ```
+## Licença
 
-#### 3. Dados Incompletos
-- **Mensagem:**
-  ```text
-  Quanto custa o SUV?
-  ```
-- **Resposta Esperada:**
-  ```text
-  Para calcular o custo do aluguel do SUV, preciso saber por quantos dias você pretende alugar.
-  ```
-
----
-
-## 📚 Referências
-
-- Baseado na aula da **Michelli Brito**: [Aprenda IA com Java LangChain4j | Arquitetura Spring Boot + Gemini na prática](https://www.youtube.com/watch?v=A5i7D7RAPA4)
-- Documentação oficial do [LangChain4j](https://docs.langchain4j.dev/)
+MIT — veja o arquivo [LICENSE](LICENSE).
